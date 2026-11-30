@@ -277,6 +277,54 @@ app.post('/auth/login', limit(15, 900_000), limit(20, 900_000, req => normalizeE
   if (restriction?.action === 'ban') return error(res, 403, '账号已封禁：' + restriction.reason)
   startSession(req, res, { id: row.id, email })
 })
+app.post('/auth/password/email', limit(5, 900_000), limit(2, 900_000, req => normalizeEmail(req.body?.email).slice(0, 254)), async (req, res) => {
+  const email = normalizeEmail(req.body?.email)
+  if (!validEmail(email)) return error(res, 400, '请填写有效邮箱')
+  if (!mail) return error(res, 503, '邮件服务尚未配置')
+  const user = get('SELECT users.id FROM users JOIN passwords ON passwords.user_id = users.id WHERE email = ?', email)
+  if (!user || ban(user.id)?.action === 'ban') return res.sendStatus(202)
+  const now = Date.now()
+  run('DELETE FROM password_resets WHERE expires <= ?', now)
+  const code = token()
+  const hashed = digest(code)
+  run('INSERT INTO password_resets VALUES (?, ?, ?)', hashed, email, now + 900_000)
+  try {
+    await mail.sendMail({ from: process.env.MAIL_FROM, to: { address: email }, subject: '半糖 Mellow 找回密码', text: '在半糖找回密码页面粘贴此验证码，15 分钟内有效，只可使用一次。如果不是你本人操作，请忽略此邮件。\n\n' + code })
+    res.sendStatus(202)
+  } catch {
+    run('DELETE FROM password_resets WHERE digest = ?', hashed)
+    error(res, 502, '邮件暂时发不出去')
+  }
+})
+app.post('/auth/password/reset', limit(12, 900_000), async (req, res) => {
+  const email = normalizeEmail(req.body?.email)
+  const { code, password } = req.body ?? {}
+  if (!validEmail(email) || typeof code !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(code) || !validPassword(password)) {
+    return error(res, 400, '请检查邮箱、验证码和新密码（至少 12 个字符）')
+  }
+  const proof = digest(code)
+  const user = get('SELECT users.id FROM users JOIN passwords ON passwords.user_id = users.id WHERE email = ?', email)
+  if (!user || ban(user.id)?.action === 'ban' || !get('SELECT 1 FROM password_resets WHERE digest = ? AND email = ? AND expires > ?', proof, email, Date.now())) return error(res, 400, '验证码无效或已过期')
+  if (deriving >= 2) return error(res, 429, '请稍后重试')
+  const salt = randomBytes(16).toString('hex')
+  const hash = (await passwordHash(password, salt)).toString('hex')
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    if (ban(user.id)?.action === 'ban' || !run('DELETE FROM password_resets WHERE digest = ? AND email = ? AND expires > ?', proof, email, Date.now()).changes) {
+      db.exec('ROLLBACK')
+      return error(res, 400, '验证码无效或已过期')
+    }
+    run('UPDATE passwords SET salt = ?, hash = ? WHERE user_id = ?', salt, hash, user.id)
+    run('DELETE FROM password_resets WHERE email = ?', email)
+    run('DELETE FROM login_links WHERE email = ?', email)
+    run('DELETE FROM sessions WHERE user_id = ?', user.id)
+    db.exec('COMMIT')
+  } catch (failure) {
+    db.exec('ROLLBACK')
+    throw failure
+  }
+  res.clearCookie(cookieName, sessionCookie(req)).sendStatus(204)
+})
 app.get('/auth/me', (req, res) => res.json(req.user && ban(req.user.id)?.action !== 'ban' ? sessionUser(req.user) : null))
 app.post('/auth/logout', (req, res) => {
   if (req.session) run('DELETE FROM sessions WHERE digest = ?', req.session)

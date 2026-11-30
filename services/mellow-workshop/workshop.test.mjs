@@ -61,13 +61,15 @@ test('email, ownership, review, DLC enablement and routing boundaries', async t 
     WORKSHOP_REVIEW_KEY: 'test-key', WORKSHOP_REVIEW_MODEL: 'test-model',
   })
   const { server } = await import('./server.mjs')
+  let recoveryServer
   await once(server, 'listening')
   t.after(async () => {
+    if (recoveryServer) await new Promise(resolve => recoveryServer.close(resolve))
     database.close()
     await new Promise(resolve => server.close(resolve))
     rmSync(folder, { force: true, recursive: true })
   })
-  const base = 'http://127.0.0.1:' + server.address().port
+  let base = 'http://127.0.0.1:' + server.address().port
   async function request(path, status, { method = 'GET', body, cookie, from = origin } = {}) {
     const response = await fetch(base + path, {
       method, headers: { origin: from, 'content-type': 'application/json', ...(cookie ? { cookie } : {}) },
@@ -423,6 +425,35 @@ test('email, ownership, review, DLC enablement and routing boundaries', async t 
   await request('/auth/login', 403, { method: 'POST', body: { email: 'player@example.com', password } })
   await request(adminPath, 204, { method: 'POST', cookie: reviewer, body: { action: 'unban', reason: 'Appeal approved' } })
   await request('/auth/login', 200, { method: 'POST', body: { email: 'player@example.com', password } })
+  // Isolate recovery requests from the general integration suite's IP rate budget.
+  ;({ server: recoveryServer } = await import('./server.mjs?password-recovery'))
+  await once(recoveryServer, 'listening')
+  base = 'http://127.0.0.1:' + recoveryServer.address().port
+  const email = 'author@example.com'
+  const newPassword = 'replacement-password-2026'
+  const before = messages.length
+  await request('/auth/password/email', 202, { method: 'POST', body: { email: 'unknown@example.com' } })
+  assert.equal(messages.length, before)
+  await request('/auth/password/email', 202, { method: 'POST', body: { email: ' AUTHOR@example.com ' } })
+  const message = messages.at(-1)
+  const headersEnd = message.indexOf('\n\n')
+  const text = /Content-Transfer-Encoding: base64/i.test(message.slice(0, headersEnd))
+    ? Buffer.from(message.slice(headersEnd + 2), 'base64').toString('utf8').replaceAll('\r', '')
+    : message.slice(headersEnd + 2).replace(/=\n/g, '')
+  const code = text.match(/^([A-Za-z0-9_-]{43})$/m)?.[1]
+  assert.ok(code)
+  const reset = { email, code, password: newPassword }
+  await request('/auth/register', 400, { method: 'POST', body: reset })
+  await request('/auth/password/reset', 400, { method: 'POST', body: { ...reset, email: 'player@example.com' } })
+  await request('/auth/password/reset', 400, { method: 'POST', body: { ...reset, password: 'short' } })
+  database.prepare('UPDATE password_resets SET expires = 0').run()
+  await request('/auth/password/reset', 400, { method: 'POST', body: reset })
+  database.prepare('UPDATE password_resets SET expires = ?').run(Date.now() + 900_000)
+  await request('/auth/password/reset', 204, { method: 'POST', body: reset })
+  await request('/auth/password/reset', 400, { method: 'POST', body: reset })
+  assert.equal(await (await request('/auth/me', 200, { cookie: author })).json(), null)
+  await request('/auth/login', 401, { method: 'POST', body: { email, password } })
+  await request('/auth/login', 200, { method: 'POST', body: { email, password: newPassword } })
 })
 
 test('privacy preset blocks direct and disguised requests while allowing in-world conversation', () => {

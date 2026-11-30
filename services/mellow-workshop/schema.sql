@@ -4,6 +4,12 @@ CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY,
   email TEXT NOT NULL UNIQUE
 );
+CREATE TABLE IF NOT EXISTS password_resets (
+  digest TEXT PRIMARY KEY,
+  email TEXT NOT NULL,
+  expires INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS password_reset_email ON password_resets(email, expires);
 CREATE TABLE IF NOT EXISTS login_links (
   digest TEXT PRIMARY KEY,
   email TEXT NOT NULL,

@@ -31,6 +31,7 @@ MOD 只收作品配置文件和封面。配置文件为 UTF-8 JSON，最大 64 K
 ## API
 
 - 账号：`POST /auth/email`、`POST /auth/register`（邮箱、验证码、自设密码）、`POST /auth/login`（邮箱、密码）、`GET /auth/me`、`POST /auth/logout`。
+- 找回密码：`POST /auth/password/email`（注册邮箱）发送独立的一次性验证码，15 分钟有效；`POST /auth/password/reset`（email、code、password）设置新密码。成功后清除该账号全部会话和验证码，需重新登录。发送接口对未注册邮箱也返回 202；沿用现有 SMTP 配置，无需新增环境变量。后端启动时自动创建验证码表，发布时需同时更新前后端。
 - 账号管理：`GET /admin/accounts?email=<email>`、`POST /admin/accounts/:id`（`action` 为 `warn`、`ban` 或 `unban`，另传 `reason`）。
 - 工坊：`GET /recommendations`、`GET /works?category=world&q=<关键词>&page=1`、`GET /works/:id`。分类为 `character`、`world`、`simulator` 与 `mod`，每页 20 条。
 - 投稿：`GET /mine`、`POST /mine/:type`、`PUT /mine/:id`、`POST /mine/:id/submit`、`DELETE /mine/:id`。创建后返回 `id` 和 `revision`，更新提交 `{ revision, draft }`，送审提交 `{ revision }`。

@@ -19,7 +19,7 @@ export function useAccount() {
 export function AccountGate({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<WorkshopUser | null>(null)
   const [checking, setChecking] = useState(Boolean(workshopURL))
-  const [mode, setMode] = useState<'login' | 'register'>('login')
+  const [mode, setMode] = useState<'login' | 'register' | 'reset'>('login')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
@@ -74,6 +74,14 @@ export function AccountGate({ children }: { children: ReactNode }) {
   function submit(event: FormEvent) {
     event.preventDefault()
     void perform(async () => {
+      if (mode === 'reset') {
+        await workshop('/auth/password/reset', 'POST', { email, password, code: code.trim() })
+        setMode('login')
+        setPassword('')
+        setCode('')
+        setNote('密码已重置，请使用新密码登录。')
+        return
+      }
       const signedIn = await workshop<WorkshopUser>('/auth/' + mode, 'POST', { email, password, ...(mode === 'register' ? { code: code.trim() } : {}) })
       sessionVersion.current++
       dismissWarning(0)
@@ -102,21 +110,22 @@ export function AccountGate({ children }: { children: ReactNode }) {
         : checking ? <p role="status">正在检查登录状态…</p>
         : <>
           <nav className="workshop-tabs" aria-label="账号操作">
-            <button type="button" aria-pressed={mode === 'login'} onClick={() => { setMode('login'); setNote('') }}>登录</button>
-            <button type="button" aria-pressed={mode === 'register'} onClick={() => { setMode('register'); setNote('') }}>注册</button>
+            <button type="button" disabled={busy} aria-pressed={mode === 'login'} onClick={() => { setMode('login'); setPassword(''); setCode(''); setNote('') }}>登录</button>
+            <button type="button" disabled={busy} aria-pressed={mode === 'register'} onClick={() => { setMode('register'); setPassword(''); setCode(''); setNote('') }}>注册</button>
+            <button type="button" disabled={busy} aria-pressed={mode === 'reset'} onClick={() => { setMode('reset'); setPassword(''); setCode(''); setNote('') }}>忘记密码</button>
           </nav>
           <form onSubmit={submit}>
             <label>邮箱<input type="email" autoComplete="username" required maxLength={254} value={email} onChange={event => setEmail(event.target.value)} /></label>
-            {mode === 'register' && <>
+            {mode !== 'login' && <>
               <button type="button" disabled={busy || !email} onClick={() => void perform(async () => {
-                await workshop('/auth/email', 'POST', { email })
-                setNote('请查收邮箱验证码。已有密码的账号可以直接登录。')
+                await workshop(mode === 'reset' ? '/auth/password/email' : '/auth/email', 'POST', { email })
+                setNote(mode === 'reset' ? '若该邮箱已绑定账号，将收到找回密码验证码。验证码 15 分钟内有效，请同时检查垃圾邮件。' : '请查收邮箱验证码。已有密码的账号可以直接登录。')
               })}>发送邮箱验证码</button>
               <label>邮箱验证码<input required autoComplete="one-time-code" value={code} onChange={event => setCode(event.target.value)} /></label>
             </>}
-            <label>密码<input type="password" autoComplete={mode === 'register' ? 'new-password' : 'current-password'} required minLength={12} maxLength={256} value={password} onChange={event => setPassword(event.target.value)} /></label>
-            {mode === 'register' && <p>密码至少 12 个字符。</p>}
-            <button className="workshop-primary" disabled={busy}>{mode === 'register' ? '注册并进入' : '登录并进入'}</button>
+            <label>{mode === 'reset' ? '新密码' : '密码'}<input type="password" autoComplete={mode !== 'login' ? 'new-password' : 'current-password'} required minLength={12} maxLength={256} value={password} onChange={event => setPassword(event.target.value)} /></label>
+            {mode !== 'login' && <p>密码至少 12 个字符。{mode === 'reset' && '请输入注册时绑定的邮箱，重置后需要重新登录。'}</p>}
+            <button className="workshop-primary" disabled={busy}>{mode === 'reset' ? '重置密码' : mode === 'register' ? '注册并进入' : '登录并进入'}</button>
           </form>
         </>}
       {note && <p role="status">{note}</p>}
