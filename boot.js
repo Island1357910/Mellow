@@ -1,5 +1,10 @@
 /* Deliberately ES5: this screen must work even when the app bundle cannot parse. */
 (function () {
+  // Old bookmarks must use the HTTPS origin accepted by the account service.
+  if (location.protocol === 'http:' && /^(?:www\.)?mymellow\.top$/.test(location.hostname)) {
+    location.replace('https://mymellow.top' + location.pathname + location.search + location.hash);
+    return;
+  }
   // Keep the normal cascade/custom CSS unchanged on modern browsers.
   // Older WebViews need a separate stylesheet with unsupported layers flattened.
   if (!window.CSS || !window.CSS.supports || !window.CSS.supports('color', 'color-mix(in srgb,red,blue)') || !('CSSLayerBlockRule' in window)) {
