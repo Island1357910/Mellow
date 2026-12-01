@@ -25,6 +25,8 @@ export function AccountGate({ children }: { children: ReactNode }) {
   const [code, setCode] = useState('')
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState('')
+  const [connectionFailed, setConnectionFailed] = useState(false)
+  const retryConnection = useRef<() => void>(() => {})
   const [dismissedWarning, dismissWarning] = useState(0)
   const sessionVersion = useRef(0)
 
@@ -38,12 +40,18 @@ export function AccountGate({ children }: { children: ReactNode }) {
       const version = sessionVersion.current
       const current = () => live && version === sessionVersion.current
       void workshopWithTimeout<WorkshopUser | null>('/auth/me', 'GET', undefined, pending)
-        .then(value => { if (current()) setUser(previous => unchangedUser(previous, value) ? previous : value) })
+        .then(value => {
+          if (current()) {
+            setUser(previous => unchangedUser(previous, value) ? previous : value)
+            setConnectionFailed(false)
+          }
+        })
         .catch(() => {
-          if (current()) setNote('暂时无法连接账号服务。')
+          if (current()) setConnectionFailed(true)
         })
         .finally(() => { pending = undefined; if (current()) setChecking(false) })
     }
+    retryConnection.current = verify
     verify()
     const expired = () => {
       sessionVersion.current++
@@ -54,12 +62,15 @@ export function AccountGate({ children }: { children: ReactNode }) {
     const timer = window.setInterval(verifyVisible, 60_000)
     document.addEventListener('visibilitychange', verifyVisible)
     window.addEventListener(accountSessionChanged, expired)
+    window.addEventListener('online', verify)
     return () => {
       live = false
       pending?.abort()
       window.clearInterval(timer)
       document.removeEventListener('visibilitychange', verifyVisible)
       window.removeEventListener(accountSessionChanged, expired)
+      window.removeEventListener('online', verify)
+      retryConnection.current = () => {}
     }
   }, [])
 
@@ -75,17 +86,18 @@ export function AccountGate({ children }: { children: ReactNode }) {
     event.preventDefault()
     void perform(async () => {
       if (mode === 'reset') {
-        await workshop('/auth/password/reset', 'POST', { email, password, code: code.trim() })
+        await workshopWithTimeout('/auth/password/reset', 'POST', { email, password, code: code.trim() })
         setMode('login')
         setPassword('')
         setCode('')
         setNote('密码已重置，请使用新密码登录。')
         return
       }
-      const signedIn = await workshop<WorkshopUser>('/auth/' + mode, 'POST', { email, password, ...(mode === 'register' ? { code: code.trim() } : {}) })
+      const signedIn = await workshopWithTimeout<WorkshopUser>('/auth/' + mode, 'POST', { email, password, ...(mode === 'register' ? { code: code.trim() } : {}) })
       sessionVersion.current++
       dismissWarning(0)
       setUser(signedIn)
+      setConnectionFailed(false)
       setEmail('')
       setPassword('')
       setCode('')
@@ -118,7 +130,7 @@ export function AccountGate({ children }: { children: ReactNode }) {
             <label>邮箱<input type="email" autoComplete="username" required maxLength={254} value={email} onChange={event => setEmail(event.target.value)} /></label>
             {mode !== 'login' && <>
               <button type="button" disabled={busy || !email} onClick={() => void perform(async () => {
-                await workshop(mode === 'reset' ? '/auth/password/email' : '/auth/email', 'POST', { email })
+                await workshopWithTimeout(mode === 'reset' ? '/auth/password/email' : '/auth/email', 'POST', { email })
                 setNote(mode === 'reset' ? '若该邮箱已绑定账号，将收到找回密码验证码。验证码 15 分钟内有效，请同时检查垃圾邮件。' : '请查收邮箱验证码。已有密码的账号可以直接登录。')
               })}>发送邮箱验证码</button>
               <label>邮箱验证码<input required autoComplete="one-time-code" value={code} onChange={event => setCode(event.target.value)} /></label>
@@ -129,6 +141,7 @@ export function AccountGate({ children }: { children: ReactNode }) {
           </form>
         </>}
       {note && <p role="status">{note}</p>}
+      {connectionFailed && <div role="status"><p>账号服务连接失败，请重试连接。</p><button type="button" disabled={busy} onClick={() => { setConnectionFailed(false); setNote(''); retryConnection.current() }}>重新连接</button></div>}
     </section>
   </main>
 }
