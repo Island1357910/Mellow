@@ -33,17 +33,24 @@ assert.equal(mounts, 1, 'modern and legacy bundles must share a single app root'
 
 const boot = fs.readFileSync('public/boot.js', 'utf8')
 parse(boot, { ecmaVersion: 5 })
-function startup(oldCss = false) {
+function startup(oldCss = false, url = 'https://localhost/') {
   const elements = Object.fromEntries(['mellow-startup', 'mellow-startup-message', 'mellow-startup-help', 'mellow-startup-diagnostic'].map(id => [id, { textContent: '', style: {} }]))
   const listeners = {}, timers = new Map()
   const styles = []
+  const location = new URL(url)
+  let redirected
+  location.replace = value => { redirected = value }
   const window = { CSSLayerBlockRule: function () {}, CSS: { supports: () => !oldCss }, addEventListener: (name, callback) => { listeners[name] = callback } }
   const context = { window, document: { getElementById: id => elements[id], createElement: () => ({}), currentScript: { src: 'https://localhost/boot.js' }, head: { appendChild: style => styles.push(style) } }, navigator: { userAgent: 'OPPO A7 / compatibility fixture' },
     setTimeout: callback => { timers.set(1, callback); return 1 }, clearTimeout: id => timers.delete(id) }
+  context.location = location
   vm.runInNewContext(boot, context)
-  return { elements, window, listeners, timers, styles }
+  return { elements, window, listeners, timers, styles, redirected }
 }
 let fixture = startup()
+assert.equal(startup(false, 'http://mymellow.top/?from=bookmark#home').redirected, 'https://mymellow.top/?from=bookmark#home')
+assert.equal(startup(false, 'http://www.mymellow.top/downloads/').redirected, 'https://mymellow.top/downloads/')
+assert.equal(fixture.redirected, undefined, 'native localhost stays on its original origin')
 fixture.listeners.error({ message: 'Unexpected token ?' })
 assert.notEqual(fixture.elements['mellow-startup-help'].style.display, 'block', 'modern syntax errors must not interrupt legacy fallback')
 fixture.timers.get(1)()
